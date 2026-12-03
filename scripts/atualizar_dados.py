@@ -118,7 +118,12 @@ def parse_resultado_cliente(pdf):
         m = rec_re.match(ln)
         if m:
             close()
-            cur = dict(data=m.group(1), doc=m.group(3), cod=m.group(4), txt=[m.group(5) or '']); continue
+            doc, cod, rest = m.group(3), m.group(4), m.group(5) or ''
+            g = re.match(r'^([A-Z]{2,4}-\d{4})(P?\d{3,})$', doc)
+            if g and cod and cod.startswith('['):   # NF colada no código do produto no PDF
+                doc, cod, rest = g.group(1), g.group(2), cod + rest
+                print(f'  NF/código separados: {m.group(3)} -> {doc} + {cod}')
+            cur = dict(data=m.group(1), doc=doc, cod=cod, txt=[rest]); continue
         if cur:
             if not cur['cod']:
                 parts = ln.split(None, 1); cur['cod'] = parts[0]; ln = parts[1] if len(parts) > 1 else ''
@@ -229,11 +234,14 @@ def main():
     if f_ven:
         vrows, vgrand = parse_resultado_vendedor(f_ven)
         pool = defaultdict(list)
-        for v in vrows: pool[(v['doc'], v['cod'])].append(v)
+        by_doc = defaultdict(list)
+        for v in vrows: pool[(v['doc'], v['cod'])].append(v); by_doc[v['doc']].append(v)
         ok = 0
         for r in rows:
             cands = pool.get((r['documento'], r['produtoCod']), [])
             pick = next((c for c in cands if abs(c['qtd'] - r['qtd']) < 1e-6 and abs(c['venda'] - r['venda']) < 0.01), None) or (cands[0] if cands else None)
+            if not pick:   # código colado no nome do produto no PDF: casa por NF + quantidade + valor
+                pick = next((c for c in by_doc.get(r['documento'], []) if abs(c['qtd'] - r['qtd']) < 1e-6 and abs(c['venda'] - r['venda']) < 0.01), None)
             if pick:
                 r['vendedor'] = pick['vendedor']; ok += 1
                 if len(cands) > 1: cands.remove(pick)
