@@ -122,7 +122,7 @@ async function authCall(path, body, method='POST', token){
   return j;
 }
 function traduz(m){
-  const t = {'Invalid login credentials':'E-mail ou senha incorretos.','Email not confirmed':'Confirme seu e-mail pelo link que enviamos antes de entrar.',
+  const t = {'Invalid login credentials':'Usuário ou senha incorretos.','Email not confirmed':'Confirme seu e-mail pelo link que enviamos antes de entrar.',
     'User already registered':'Este e-mail já tem acesso. Use "Entrar" ou "Esqueci a senha".','Password should be at least 6 characters.':'A senha precisa ter pelo menos 6 caracteres.'};
   return t[m] || m;
 }
@@ -143,6 +143,19 @@ async function api(path, {method='GET', body, prefer}={}){
   return j;
 }
 const rpc = (fn, args) => api('rpc/'+fn, {method:'POST', body:args||{}});
+const DOMINIO = 'pedidos.tecphy.com.br';
+const loginParaEmail = v => { v = (v||'').trim().toLowerCase(); return v.includes('@') ? v : v + '@' + DOMINIO; };
+const loginDe = u => u.usuario || (u.email||'').replace('@'+DOMINIO,'');
+async function fn(nome, body){
+  const tk = await token();
+  const r = await fetch(SB_URL+'/functions/v1/'+nome, {method:'POST', headers:{apikey:SB_KEY, Authorization:'Bearer '+tk, 'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok || j.erro) throw new Error(j.erro || j.message || ('Erro '+r.status));
+  return j;
+}
+function carregaXLSX(){ return window.XLSX ? Promise.resolve() : new Promise((ok,er)=>{ const sc=document.createElement('script'); sc.src='vendor/xlsx.mini.min.js'; sc.onload=ok; sc.onerror=()=>er(new Error('Não consegui carregar o leitor de planilhas.')); document.head.appendChild(sc); }); }
+const numBR = v => { if(v===null||v===undefined||v==='') return null; if(typeof v==='number') return v; let t=String(v).replace(/[R$\s]/g,''); if(t.includes(',')) t=t.replace(/\./g,'').replace(',','.'); const n=+t; return isFinite(n)?n:NaN; };
+function senhaAleatoria(){ const a='abcdefghjkmnpqrstuvwxyz23456789'; let r=''; const b=new Uint32Array(8); crypto.getRandomValues(b); b.forEach(x=>r+=a[x%a.length]); return r; }
 function logout(){ st.sess=null; st.perfil=null; store.del('tp_sess'); if(st.poll) clearInterval(st.poll); renderAuth('login'); }
 function toast(m){ const t=$('#toast'); t.textContent=m; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none', 5000); }
 
@@ -151,10 +164,10 @@ function renderAuth(mode, msg){
   const base = location.origin + location.pathname;
   const forms = {
     login: `<h2>Entrar</h2>
-      <div style="margin-bottom:10px"><label>E-mail</label><input id="aEmail" type="email" autocomplete="username"></div>
+      <div style="margin-bottom:10px"><label>Usuário</label><input id="aEmail" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
       <div style="margin-bottom:12px"><label>Senha</label><input id="aPass" type="password" autocomplete="current-password"></div>
       <button class="btn" style="width:100%" id="aGo">Entrar</button>
-      <div class="row" style="justify-content:space-between;margin-top:10px"><button class="link" data-m="signup">Criar meu acesso</button><button class="link" data-m="forgot">Esqueci a senha</button></div>`,
+      <p class="muted" style="margin:12px 0 0;text-align:center">Sem acesso ou esqueceu a senha? Fale com a Tecphy.</p>`,
     signup: `<h2>Criar acesso</h2><p class="muted">Depois de criar, confirme pelo e-mail. A Tecphy libera seu perfil e sua carteira.</p>
       <div style="margin-bottom:10px"><label>Nome</label><input id="aNome" autocomplete="name"></div>
       <div style="margin-bottom:10px"><label>E-mail</label><input id="aEmail" type="email" autocomplete="username"></div>
@@ -178,7 +191,7 @@ function renderAuth(mode, msg){
     go.disabled = true;
     try{
       const email = ($('#aEmail')||{}).value?.trim(), pass = ($('#aPass')||{}).value;
-      if(mode==='login'){ saveSess(await authCall('token?grant_type=password', {email, password:pass})); await boot(); }
+      if(mode==='login'){ saveSess(await authCall('token?grant_type=password', {email:loginParaEmail(email), password:pass})); await boot(); }
       else if(mode==='signup'){
         const j = await authCall('signup?redirect_to='+encodeURIComponent(base), {email, password:pass, data:{nome:$('#aNome').value.trim()}});
         if(j.access_token){ saveSess(j); await boot(); } else renderAuth('login', {ok:true, t:'Acesso criado. Confirme pelo link enviado ao seu e-mail e depois entre aqui.'});
@@ -437,10 +450,19 @@ $('#modal').addEventListener('click', e=>{ if(e.target.id==='modal') $('#modal')
 // ---------------- ADMIN: PRODUTOS ----------------
 async function viewProdutos(){
   const m = $('#main'); m.innerHTML = '<div class="card">Carregando…</div>';
-  const [ps, cs] = await Promise.all([api('produtos?select=*&order=nome'), api('produtos_custos?select=*')]);
+  const [ps, cs, us] = await Promise.all([api('produtos?select=*&order=nome'), api('produtos_custos?select=*'), api('perfis?select=id,nome,usuario,email,papel&order=nome')]);
+  const donos = us.filter(u=>['vendedor','representante','distribuidor'].includes(u.papel));
+  if(st.tabelaDe && st.tabelaDe!=='padrao' && !donos.some(u=>u.id===st.tabelaDe)) st.tabelaDe = 'padrao';
+  const sel = st.tabelaDe || 'padrao';
+  const seletor = `<div class="row" style="gap:8px;align-items:flex-end;margin-bottom:10px;flex-wrap:wrap">
+      <div style="min-width:260px"><label>Tabela</label><select id="tabSel"><option value="padrao">Tabela padrão (todos)</option>${donos.map(u=>`<option value="${u.id}" ${sel===u.id?'selected':''}>${esc(u.nome||loginDe(u))} (${PAPEIS[u.papel]})</option>`).join('')}</select></div>
+      <button class="btn sec" id="tabModelo">Baixar planilha modelo</button>
+      <label class="btn sec" style="margin:0;cursor:pointer;text-transform:none;letter-spacing:0;font-size:14px">Importar planilha<input id="tabArq" type="file" accept=".xlsx,.xls,.csv" style="display:none"></label></div><div id="impBox"></div>`;
+  if(sel !== 'padrao') return viewTabelaVendedor(m, ps, cs, donos.find(u=>u.id===sel), seletor);
   const cmap = {}; cs.forEach(c=>cmap[c.produto_id]=c);
   const q = st.qProd || '';
   m.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h2>Produtos e preços</h2><input id="qp" placeholder="Buscar" style="max-width:260px" value="${esc(q)}"></div>
+    ${seletor}
     <p class="muted">Edite e saia da célula para salvar. Custo e margem só aparecem para você. Preço distribuidor vazio = usa o padrão. Preço mínimo: abaixo dele o pedido vai para aprovação.</p>
     <div class="tw"><table><thead><tr><th>Código</th><th>Produto</th><th class="hide-sm">Linha</th><th class="n">Custo/kg</th><th class="n">Preço padrão</th><th class="n">Margem bruta</th><th class="n">Preço distribuidor</th><th class="n">Preço mínimo</th><th>Ativo</th></tr></thead>
     <tbody>${ps.filter(p=>!q || (p.nome+' '+p.codigo+' '+(p.outros_codigos||'')).toLowerCase().includes(q.toLowerCase())).map(p=>{ const c = cmap[p.id]?.custo;
@@ -463,6 +485,91 @@ async function viewProdutos(){
     }catch(e){ toast(e.message); }
   });
   $('#npAdd').onclick = async ()=>{ try{ await api('produtos', {method:'POST', body:{codigo:$('#npCod').value.trim(), nome:$('#npNome').value.trim(), preco_padrao:+$('#npPreco').value||null}}); toast('Produto criado.'); viewProdutos(); }catch(e){ toast(e.message); } };
+  ligaTabela(ps, null);
+}
+
+// liga seletor de tabela, modelo e importação
+function ligaTabela(ps, dono, atuais){
+  $('#tabSel').onchange = e=>{ st.tabelaDe = e.target.value; viewProdutos(); };
+  $('#tabModelo').onclick = async ()=>{
+    try{ await carregaXLSX(); }catch(e){ toast(e.message); return; }
+    const linhas = ps.filter(p=>p.ativo).map(p=>{ const a = atuais?.[p.id];
+      return {'Código':p.codigo, 'Outros códigos':p.outros_codigos||'', 'Produto':p.nome, 'Preço padrão atual':p.preco_padrao??'',
+        'Preço': dono ? (a?.preco??'') : (p.preco_padrao??''), 'Preço mínimo': dono ? (a?.preco_minimo??'') : (p.preco_minimo??''),
+        ...(dono ? {} : {'Preço distribuidor': p.preco_distribuidor??''})}; });
+    const ws = XLSX.utils.json_to_sheet(linhas); ws['!cols'] = [{wch:12},{wch:16},{wch:38},{wch:18},{wch:12},{wch:14},{wch:18}];
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Tabela');
+    XLSX.writeFile(wb, `Tabela_${dono ? norm(dono.nome||loginDe(dono)).replace(/[^a-z0-9]+/g,'_') : 'padrao'}.xlsx`);
+  };
+  $('#tabArq').onchange = async e=>{
+    const f = e.target.files[0]; e.target.value=''; if(!f) return;
+    try{ await carregaXLSX(); }catch(er){ toast(er.message); return; }
+    const wb = XLSX.read(await f.arrayBuffer(), {type:'array'});
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {defval:''});
+    const chave = (r, ...nomes) => { const ks = Object.keys(r); for(const n of nomes){ const k = ks.find(k=>norm(k).replace(/[^a-z]/g,'')===n); if(k!==undefined) return r[k]; } return ''; };
+    const porCod = {}; ps.forEach(p=>{ porCod[norm(p.codigo)] = p; String(p.outros_codigos||'').split(/[,;\s]+/).filter(Boolean).forEach(c=>{ porCod[norm(c)] ??= p; }); });
+    const ok = [], erros = []; const vistos = new Set();
+    rows.forEach((r,i)=>{
+      const cod = String(chave(r,'codigo','cod')).trim(); if(!cod) return;
+      const p = porCod[norm(cod)]; const preco = numBR(chave(r,'preco','precovenda','precotabela')); const min = numBR(chave(r,'precominimo','minimo'));
+      const dist = numBR(chave(r,'precodistribuidor'));
+      if(!p){ erros.push(`Linha ${i+2}: código ${cod} não encontrado`); return; }
+      if(preco===null && min===null && dist===null) return;
+      if([preco,min,dist].some(v=>v!==null && (isNaN(v) || v<=0))){ erros.push(`Linha ${i+2} (${cod}): valor inválido`); return; }
+      if(dono && preco===null){ erros.push(`Linha ${i+2} (${cod}): falta o preço`); return; }
+      if(vistos.has(p.id)){ erros.push(`Linha ${i+2} (${cod}): produto repetido, mantive a primeira linha`); return; }
+      vistos.add(p.id); ok.push({p, preco, min, dist});
+    });
+    const quem = dono ? (dono.nome||loginDe(dono)) : 'tabela padrão';
+    $('#impBox').innerHTML = `<div class="${ok.length?'okmsg':'err'}" style="margin-bottom:10px"><b>${f.name}</b>: ${ok.length} preço(s) prontos para gravar na ${dono?'tabela de <b>'+esc(quem)+'</b>':'<b>tabela padrão</b>'}.
+      ${erros.length?`<div style="margin-top:6px">${erros.length} linha(s) ignorada(s):<br>${erros.slice(0,12).map(esc).join('<br>')}${erros.length>12?'<br>…':''}</div>`:''}
+      ${ok.length?`<div class="row" style="gap:8px;margin-top:8px"><button class="btn sm" id="impOk">Gravar ${ok.length} preço(s)</button><button class="btn sec sm" id="impNao">Cancelar</button></div>`:''}</div>`;
+    if(!ok.length) return;
+    $('#impNao').onclick = ()=>{ $('#impBox').innerHTML=''; };
+    $('#impOk').onclick = async ()=>{
+      $('#impOk').disabled = true; const agora = new Date().toISOString();
+      try{
+        if(dono){
+          await api('precos_vendedor', {method:'POST', prefer:'resolution=merge-duplicates', body: ok.map(o=>({perfil_id:dono.id, produto_id:o.p.id, preco:o.preco, preco_minimo:o.min, atualizado_em:agora}))});
+        } else {
+          for(let i=0;i<ok.length;i+=10) await Promise.all(ok.slice(i,i+10).map(o=>{ const b={atualizado_em:agora}; if(o.preco!==null) b.preco_padrao=o.preco; if(o.min!==null) b.preco_minimo=o.min; if(o.dist!==null) b.preco_distribuidor=o.dist; return api('produtos?id=eq.'+o.p.id, {method:'PATCH', body:b}); }));
+        }
+        toast(`${ok.length} preço(s) gravados na ${quem}.`); viewProdutos();
+      }catch(er){ toast(er.message); $('#impOk').disabled = false; }
+    };
+  };
+}
+
+async function viewTabelaVendedor(m, ps, cs, dono, seletor){
+  const pv = await api('precos_vendedor?select=*&perfil_id=eq.'+dono.id);
+  const atuais = {}; pv.forEach(x=>atuais[x.produto_id]=x);
+  const cmap = {}; cs.forEach(c=>cmap[c.produto_id]=c);
+  const q = st.qProd || '';
+  const nome = dono.nome||loginDe(dono);
+  m.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h2>Tabela de ${esc(nome)}</h2><input id="qp" placeholder="Buscar" style="max-width:260px" value="${esc(q)}"></div>
+    ${seletor}
+    <p class="muted"><b>${pv.length}</b> produto(s) com preço próprio. Onde estiver vazio, ${esc(nome)} usa a tabela padrão${dono.papel==='representante'?' (com o % dele, se for acréscimo)':''}. O preço próprio vale como está, sem somar %. Abaixo do mínimo, o pedido vai para aprovação.</p>
+    <div class="tw"><table><thead><tr><th>Código</th><th>Produto</th><th class="n">Custo/kg</th><th class="n">Padrão</th><th class="n">Preço de ${esc(nome.split(' ')[0])}</th><th class="n">Margem bruta</th><th class="n">Mínimo de ${esc(nome.split(' ')[0])}</th></tr></thead>
+    <tbody>${ps.filter(p=>p.ativo || atuais[p.id]).filter(p=>!q || norm(p.nome+' '+p.codigo+' '+(p.outros_codigos||'')).includes(norm(q))).map(p=>{ const c = cmap[p.id]?.custo, a = atuais[p.id];
+      return `<tr data-id="${p.id}"><td>${esc(p.codigo)}</td><td>${esc(p.nome)}</td><td class="n">${c?BRL.format(c):'—'}</td><td class="n">${p.preco_padrao?BRL.format(p.preco_padrao):'—'}</td>
+      <td class="n"><input data-k="preco" type="number" step="0.01" value="${a?.preco??''}" placeholder="padrão" style="width:100px;text-align:right"></td>
+      <td class="n mg">${c&&a?.preco?P1(1-c/a.preco):'—'}</td>
+      <td class="n"><input data-k="preco_minimo" type="number" step="0.01" value="${a?.preco_minimo??''}" style="width:100px;text-align:right"></td></tr>`; }).join('')}</tbody></table></div>
+    ${pv.length?`<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn sec sm" id="tabLimpa">Apagar a tabela própria de ${esc(nome)}</button></div>`:''}</div>`;
+  $('#qp').oninput = e=>{ st.qProd = e.target.value; clearTimeout(st._qp); st._qp = setTimeout(viewProdutos, 350); };
+  m.querySelectorAll('tr[data-id] input').forEach(inp=>inp.onchange = async ()=>{
+    const tr = inp.closest('tr'), id = +tr.dataset.id; const preco = tr.querySelector('[data-k=preco]').value, min = tr.querySelector('[data-k=preco_minimo]').value;
+    try{
+      if(preco===''){ await api(`precos_vendedor?perfil_id=eq.${dono.id}&produto_id=eq.${id}`, {method:'DELETE'}); if(min!==''){ tr.querySelector('[data-k=preco_minimo]').value=''; toast('Sem preço próprio, o mínimo também foi removido.'); } else toast('Voltou para a tabela padrão.'); }
+      else await api('precos_vendedor', {method:'POST', prefer:'resolution=merge-duplicates', body:{perfil_id:dono.id, produto_id:id, preco:+preco, preco_minimo:min===''?null:+min, atualizado_em:new Date().toISOString()}}), toast('Salvo.');
+      const c = cmap[id]?.custo; tr.querySelector('.mg').textContent = c&&+preco ? P1(1-c/+preco) : '—';
+    }catch(e){ toast(e.message); }
+  });
+  const lb = $('#tabLimpa'); if(lb) lb.onclick = async ()=>{
+    if(!confirm(`Apagar os ${pv.length} preços próprios de ${nome}? Ele volta a usar a tabela padrão.`)) return;
+    try{ await api('precos_vendedor?perfil_id=eq.'+dono.id, {method:'DELETE'}); toast('Tabela própria apagada.'); viewProdutos(); }catch(e){ toast(e.message); }
+  };
+  ligaTabela(ps, dono, atuais);
 }
 
 // ---------------- ADMIN: CLIENTES ----------------
@@ -493,10 +600,26 @@ async function viewUsuarios(){
   const [us, cs] = await Promise.all([api('perfis?select=*&order=criado_em'), api('clientes?select=id,nome,vendedor_probus,vendedor_id&order=nome')]);
   const vends = [...new Set(cs.map(c=>c.vendedor_probus).filter(Boolean))].sort();
   const cart = id => cs.filter(c=>c.vendedor_id===id).length;
-  m.innerHTML = `<div class="card"><h2>Usuários</h2>
-    <p class="muted">Cada pessoa cria o próprio acesso em "Criar meu acesso" (com a própria senha) e aparece aqui como "Aguardando liberação". Você define o perfil e salva. Para vendedor e representante, escolha o nome dele no Probus: a carteira é atribuída na hora.</p>
+  const optP = sel => Object.entries(PAPEIS).filter(([k])=>k!=='pendente').map(([k,l])=>`<option value="${k}" ${sel===k?'selected':''}>${l}</option>`).join('');
+  m.innerHTML = `<div class="card"><h2>Novo usuário</h2>
+    <p class="muted">Só você cria acessos. A pessoa entra com o <b>usuário</b> e a <b>senha</b> que você definir aqui, sem e-mail. Para vendedor e representante, escolha o nome dele no Probus: a carteira é atribuída na hora.</p>
+    <div class="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px">
+      <div><label>Nome</label><input id="nuNome" placeholder="Ex.: Laiz Machado"></div>
+      <div><label>Usuário (login)</label><input id="nuUser" placeholder="Ex.: laiz" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
+      <div><label>Senha</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input id="nuSenha" value="${senhaAleatoria()}"><button class="btn sec sm" id="nuGera" title="Gerar outra">↻</button></div></div>
+      <div><label>Perfil</label><select id="nuPapel">${optP('vendedor')}</select></div>
+      <div><label>Nome no Probus (carteira)</label><select id="nuProbus"><option value="">—</option>${vends.map(v=>`<option>${esc(v)}</option>`).join('')}</select></div>
+      <div><label>Desconto máx. sem aprovação (%)</label><input id="nuDesc" type="number" step="0.5" value="5"></div>
+      <div><label>% representante</label><input id="nuPct" type="number" step="0.1" value="0"></div>
+      <div><label>Como o % funciona</label><select id="nuModo"><option value="embutido">Comissão embutida no preço</option><option value="acrescimo">Acréscimo sobre a tabela</option></select></div>
+      <div><label>Conta do distribuidor</label><select id="nuCli"><option value="">—</option>${cs.map(c=>`<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></div>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="nuAdd">Criar acesso</button></div>
+    <div id="nuOk"></div></div>
+    <div class="card"><h2>Usuários</h2>
+    <p class="muted">Altere o que precisar e clique em Salvar. "Senha" define uma nova senha. "Tabela" abre a tabela de preços própria da pessoa.</p>
     <div class="tw"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Nome no Probus (carteira)</th><th class="n">% repres.</th><th>Como o % funciona</th><th class="n">Desconto máx. sem aprovação</th><th>Conta do distribuidor</th><th>Staff vê custos</th><th>Ativo</th><th></th></tr></thead>
-    <tbody>${us.map(u=>`<tr data-id="${u.id}"><td><b>${esc(u.nome||'')}</b><div class="muted">${esc(u.email)} · ${cart(u.id)} clientes</div></td>
+    <tbody>${us.map(u=>`<tr data-id="${u.id}"><td><b>${esc(u.nome||'')}</b><div class="muted">login: <b>${esc(loginDe(u))}</b> · ${cart(u.id)} clientes</div></td>
       <td><select data-k="papel">${Object.entries(PAPEIS).map(([k,l])=>`<option value="${k}" ${u.papel===k?'selected':''}>${l}</option>`).join('')}</select></td>
       <td><select data-k="vendedor_probus"><option value="">—</option>${vends.map(v=>`<option ${u.vendedor_probus===v?'selected':''}>${esc(v)}</option>`).join('')}</select></td>
       <td class="n"><input data-k="pct_representante" type="number" step="0.1" value="${(+u.pct_representante*100).toFixed(1)}" style="width:70px;text-align:right"></td>
@@ -505,7 +628,7 @@ async function viewUsuarios(){
       <td><select data-k="cliente_id"><option value="">—</option>${cs.map(c=>`<option value="${c.id}" ${u.cliente_id===c.id?'selected':''}>${esc(c.nome)}</option>`).join('')}</select></td>
       <td><input data-k="ver_custos" type="checkbox" ${u.ver_custos?'checked':''} style="width:auto;min-height:0"></td>
       <td><input data-k="ativo" type="checkbox" ${u.ativo?'checked':''} style="width:auto;min-height:0"></td>
-      <td><button class="btn sm" data-save>Salvar</button></td></tr>`).join('')}</tbody></table></div>
+      <td style="white-space:nowrap"><button class="btn sm" data-save>Salvar</button> <button class="btn sec sm" data-senha>Senha</button> <button class="btn sec sm" data-tab>Tabela</button></td></tr>`).join('')}</tbody></table></div>
     <p class="muted" style="margin-top:8px">% em números inteiros: 5 = 5%. "Embutida": o cliente paga a tabela e o representante recebe o % sobre o pedido. "Acréscimo": o preço que o representante vê já tem o % somado.</p></div>`;
   m.querySelectorAll('[data-save]').forEach(b=>b.onclick = async ()=>{
     const tr = b.closest('tr'); const g = k => tr.querySelector(`[data-k=${k}]`);
@@ -514,6 +637,28 @@ async function viewUsuarios(){
       ver_custos:g('ver_custos').checked, ativo:g('ativo').checked };
     try{ await api('perfis?id=eq.'+tr.dataset.id, {method:'PATCH', body}); toast('Usuário salvo.'); viewUsuarios(); }catch(e){ toast(e.message); }
   });
+  m.querySelectorAll('[data-senha]').forEach(b=>b.onclick = async ()=>{
+    const tr = b.closest('tr'); const u = us.find(x=>x.id===tr.dataset.id);
+    const nova = prompt(`Nova senha para ${u.nome||loginDe(u)} (mín. 6 caracteres):`, senhaAleatoria()); if(!nova) return;
+    try{ await fn('admin-usuarios', {acao:'senha', id:u.id, senha:nova}); toast(`Senha de ${loginDe(u)} alterada para: ${nova}`); }catch(e){ toast(e.message); }
+  });
+  m.querySelectorAll('[data-tab]').forEach(b=>b.onclick = ()=>{ st.tabelaDe = b.closest('tr').dataset.id; st.tab='produtos'; renderShell(); });
+  $('#nuGera').onclick = ()=>{ $('#nuSenha').value = senhaAleatoria(); };
+  $('#nuNome').oninput = e=>{ if(!$('#nuUser')._mexeu) $('#nuUser').value = norm(e.target.value.trim().split(/\s+/)[0]||'').replace(/[^a-z0-9]/g,''); };
+  $('#nuUser').oninput = e=>{ e.target._mexeu = true; };
+  $('#nuAdd').onclick = async ()=>{
+    const b = $('#nuAdd'); b.disabled = true;
+    const body = { acao:'criar', nome:$('#nuNome').value.trim(), usuario:$('#nuUser').value.trim().toLowerCase(), senha:$('#nuSenha').value,
+      papel:$('#nuPapel').value, vendedor_probus:$('#nuProbus').value||undefined, desconto_max:(+$('#nuDesc').value||0)/100,
+      pct_representante:(+$('#nuPct').value||0)/100, modo_pct:$('#nuModo').value, cliente_id:$('#nuCli').value?+$('#nuCli').value:undefined };
+    try{
+      await fn('admin-usuarios', body);
+      const txt = `Acesso ao app de pedidos Tecphy\n${location.origin+location.pathname}\nUsuário: ${body.usuario}\nSenha: ${body.senha}`;
+      await viewUsuarios();
+      $('#nuOk').innerHTML = `<div class="okmsg" style="margin-top:12px"><b>Acesso criado para ${esc(body.nome)}.</b> Envie para a pessoa:<pre style="white-space:pre-wrap;margin:8px 0">${esc(txt)}</pre><button class="btn sec sm" id="nuCopia">Copiar</button></div>`;
+      $('#nuCopia').onclick = ()=>{ navigator.clipboard?.writeText(txt).then(()=>toast('Copiado.'), ()=>toast('Selecione o texto e copie.')); };
+    }catch(e){ toast(e.message); b.disabled = false; }
+  };
 }
 
 boot();
