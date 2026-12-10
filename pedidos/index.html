@@ -50,8 +50,13 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface-2)}
 .modal{position:fixed;inset:0;background:rgba(10,14,25,.55);display:none;align-items:flex-start;justify-content:center;padding:4vh 12px;z-index:20;overflow:auto}
 .modal.open{display:flex} .modal .card{max-width:900px;width:100%}
 .toast{position:fixed;right:16px;bottom:16px;background:var(--nav);color:#fff;padding:12px 16px;border-radius:10px;box-shadow:var(--shadow);z-index:30;display:none;max-width:340px}
-.hide{display:none!important} .tw select{min-width:140px} .tw td input[type=number]{min-width:70px} .tot{font-size:18px;font-weight:700;text-align:right}
-@media (max-width:640px){.top img{height:24px}.hide-sm{display:none}td,th{padding:6px 4px}
+.hide{display:none!important}
+.cbw{position:relative} .cbx{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:15;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow);max-height:340px;overflow:auto;display:none}
+.cbi{padding:9px 12px;cursor:pointer;border-bottom:1px solid var(--border);font-size:13px} .cbi:last-child{border-bottom:0} .cbi.on{background:var(--blue-soft)}
+.cbi b{font-weight:600} .cbi .muted{font-size:11.5px;margin-top:2px} .cbi mark{background:none;color:var(--blue);font-weight:700}
+.ult{font-size:11.5px;color:var(--muted);margin-top:3px} .ult b{color:var(--text)} .ult .link{font-size:11.5px;padding:0 0 0 6px}
+.hist td{font-size:12.5px} .hist .add{min-height:28px;padding:4px 10px} .sm-only{display:none} .tw select{min-width:140px} .tw td input[type=number]{min-width:70px} .tot{font-size:18px;font-weight:700;text-align:right}
+@media (max-width:640px){.sm-only{display:inline}.top img{height:24px}.hide-sm{display:none}td,th{padding:6px 4px}
   .itab thead{display:none} .itab tbody tr.item-row{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;padding:10px;border-bottom:1px solid var(--border)}
   .itab tr.item-row td{border:0;padding:2px 0;text-align:left} .itab tr.item-row td:first-child{grid-column:1/-1}
   .itab tr.item-row td[data-l]::before{content:attr(data-l);display:block;font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-family:"IBM Plex Sans"}
@@ -77,6 +82,32 @@ const N3 = new Intl.NumberFormat('pt-BR',{maximumFractionDigits:3});
 const P1 = v => (v*100).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = s => document.querySelector(s);
+const norm = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const dt = d => d ? new Date(d+'T12:00').toLocaleDateString('pt-BR') : '';
+function marca(txt, q){ if(!q) return esc(txt); const n = norm(txt), i = n.indexOf(q); if(i<0) return esc(txt); return esc(txt.slice(0,i))+'<mark>'+esc(txt.slice(i,i+q.length))+'</mark>'+esc(txt.slice(i+q.length)); }
+// campo com lista que filtra enquanto digita (funciona no Safari, Chrome e celular)
+function combo(input, buscar, escolher){
+  const w = document.createElement('div'); w.className='cbw'; input.parentNode.insertBefore(w, input); w.appendChild(input);
+  const box = document.createElement('div'); box.className='cbx'; w.appendChild(box);
+  let itens = [], sel = -1;
+  const pinta = () => box.querySelectorAll('.cbi[data-i]').forEach((d,i)=>d.classList.toggle('on', i===sel));
+  const esconde = () => { box.style.display='none'; };
+  const mostra = () => { const q = norm(input.value.trim()); itens = buscar(q); sel = itens.length ? 0 : -1;
+    box.innerHTML = itens.length ? itens.map((it,i)=>`<div class="cbi" data-i="${i}">${it.html}</div>`).join('') : `<div class="cbi muted">Nada encontrado para "${esc(input.value)}"</div>`;
+    box.style.display='block'; pinta(); };
+  const pega = i => { const it = itens[i]; if(!it) return; esconde(); escolher(it.obj); };
+  input.setAttribute('autocomplete','off');
+  input.addEventListener('input', mostra); input.addEventListener('focus', mostra);
+  input.addEventListener('keydown', e=>{
+    if(box.style.display!=='block') return;
+    if(e.key==='ArrowDown'){ sel=Math.min(sel+1, itens.length-1); pinta(); box.querySelectorAll('.cbi')[sel]?.scrollIntoView({block:'nearest'}); e.preventDefault(); }
+    else if(e.key==='ArrowUp'){ sel=Math.max(sel-1, 0); pinta(); box.querySelectorAll('.cbi')[sel]?.scrollIntoView({block:'nearest'}); e.preventDefault(); }
+    else if(e.key==='Enter'){ pega(sel); e.preventDefault(); } else if(e.key==='Escape') esconde();
+  });
+  box.addEventListener('pointerdown', e=>{ const d = e.target.closest('[data-i]'); if(d){ e.preventDefault(); pega(+d.dataset.i); } });
+  input.addEventListener('blur', ()=>setTimeout(esconde, 180));
+  return { fecha: esconde };
+}
 const st = { sess:null, perfil:null, tab:null, clientes:[], pedidos:[], lastSeen:null, poll:null };
 
 // ---------------- armazenamento local (protegido) ----------------
@@ -216,46 +247,61 @@ async function viewNovo(){
   const m = $('#main'); m.innerHTML = '<div class="card">Carregando…</div>';
   const cls = await carregaClientes();
   const dist = st.perfil.papel==='distribuidor';
-  const ped = { cliente:null, tabela:[], itens:[] };
+  const ped = { cliente:null, tabela:[], itens:[], ult:{} };
   m.innerHTML = `<div class="card"><h2>Novo pedido</h2>
     <div class="grid">
       <div style="grid-column:1/-1"><label>Cliente</label>${dist ? `<input value="${esc(cls[0]?.nome||'Conta não vinculada — fale com a Tecphy')}" disabled>` :
-        `<input id="cli" list="cliList" placeholder="Digite o nome ou código do cliente"><datalist id="cliList">${cls.map(c=>`<option value="${esc(c.nome)} · ${esc(c.codigo_probus||'')}">`).join('')}</datalist>`}
+        `<input id="cli" placeholder="Comece a digitar o nome ou o código do cliente">`}
         <div class="muted" id="cliInfo">${dist?'':`${cls.length} clientes na sua carteira`}</div></div>
     </div></div>
     <div class="card" id="itensCard" style="opacity:.5;pointer-events:none"><h3>Itens</h3>
-      <div class="row" style="margin-bottom:10px"><div style="flex:1;min-width:220px"><input id="prod" list="prodList" placeholder="Buscar produto por nome ou código"><datalist id="prodList"></datalist></div>
-        <button class="btn sec" id="addProd">Adicionar</button></div>
+      <div id="histBox"></div>
+      <div style="margin-bottom:10px"><input id="prod" placeholder="Comece a digitar o produto ou o código para adicionar"></div>
       <div class="tw" style="max-height:none"><table class="itab"><thead><tr><th>Produto</th><th class="n">Qtd (kg)</th><th class="n">Preço tabela</th><th class="n">Preço unit.</th><th class="n hide-sm">Desc.</th><th class="n">Subtotal</th><th></th></tr></thead><tbody id="itens"><tr><td colspan="7" class="muted">Nenhum item.</td></tr></tbody></table></div>
       <div id="avisos"></div><div class="tot" id="total">Total: ${BRL.format(0)}</div><div class="muted" style="text-align:right" id="comInfo"></div></div>
     <div class="card"><h3>Condições</h3><div class="grid">
       <div><label>Condição de pagamento</label><input id="cond" placeholder="Ex.: 28 dias"></div>
-      <div><label>Frete</label><select id="frete"><option>CIF</option><option>FOB</option></select></div>
+      <div><label>Frete</label><select id="frete"><option>FOB</option><option>CIF</option></select></div>
       <div><label>Previsão de entrega</label><input id="prev" type="date"></div>
       <div style="grid-column:1/-1"><label>Observações</label><textarea id="obs"></textarea></div></div>
       <div id="msg"></div><div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn ok" id="enviar" disabled>Enviar pedido</button></div></div>`;
   const setCliente = async c => {
     ped.cliente = c; ped.itens = []; desenhaItens();
     if(!c){ $('#itensCard').style.cssText='opacity:.5;pointer-events:none'; return; }
-    ped.tabela = await rpc('minha_tabela', {p_cliente:c.id});
-    $('#prodList').innerHTML = ped.tabela.map(p=>`<option value="${esc(p.codigo)} — ${esc(p.nome)}">`).join('');
+    const [tab, ult] = await Promise.all([rpc('minha_tabela', {p_cliente:c.id}), rpc('ultimas_compras', {p_cliente:c.id}).catch(()=>[])]);
+    ped.tabela = tab; ped.ult = {}; ult.forEach(u=>ped.ult[u.produto_id]=u);
+    desenhaHist();
     $('#itensCard').style.cssText = '';
     $('#cliInfo').textContent = `Tabela: ${c.tabela==='distribuidor'||dist?'distribuidor':'padrão'}${st.perfil.papel==='representante'&&st.perfil.modo_pct==='acrescimo'?` + ${P1(st.perfil.pct_representante)} (seu %)`:''} · ${ped.tabela.length} produtos`;
   };
   if(dist){ if(cls[0]) setCliente(cls[0]); }
-  else $('#cli').onchange = e => { const v=e.target.value; setCliente(cls.find(c=>`${c.nome} · ${c.codigo_probus||''}`===v || c.nome===v) || null); };
-  const addProd = () => {
-    const v = $('#prod').value; const p = ped.tabela.find(x=>`${x.codigo} — ${x.nome}`===v || x.codigo===v.trim());
-    if(!p){ toast('Escolha um produto da lista.'); return; }
-    ped.itens.push({produto_id:p.produto_id, codigo:p.codigo, nome:p.nome, qtd:'', tab:+p.preco, preco:+p.preco}); $('#prod').value=''; desenhaItens();
-    const q = document.querySelectorAll('.q'); q[q.length-1]?.focus();
-  };
-  $('#addProd').onclick = addProd; $('#prod').addEventListener('change', addProd);
+  else combo($('#cli'), q => cls.filter(c=>!q || norm(c.nome+' '+(c.codigo_probus||'')).includes(q)).slice(0,40)
+      .map(c=>({obj:c, html:`<b>${marca(c.nome,q)}</b><div class="muted">cód. ${marca(c.codigo_probus||'—',q)}</div>`})),
+    c => { $('#cli').value = c.nome; setCliente(c); });
+  const ultTxt = u => u ? `Última compra: <b>${dt(u.data)}</b> · ${N3.format(u.quantidade)} kg a <b>${BRL.format(u.preco_unit)}</b>${u.documento?' · '+esc(u.documento):''}` : '';
+  combo($('#prod'), q => {
+      const lista = ped.tabela.filter(p=>!q || norm(p.nome+' '+p.codigo).includes(q));
+      lista.sort((a,b)=>{ const ua=ped.ult[a.produto_id], ub=ped.ult[b.produto_id];
+        if(ua && ub) return ub.data.localeCompare(ua.data); if(ua) return -1; if(ub) return 1; return a.nome.localeCompare(b.nome); });
+      return lista.slice(0,40).map(p=>{ const u = ped.ult[p.produto_id];
+        return {obj:p, html:`<b>${marca(p.nome,q)}</b> <span class="muted">${marca(p.codigo,q)}</span><div class="muted">Tabela ${BRL.format(p.preco)}${u?' · '+ultTxt(u):' · cliente nunca comprou'}</div>`}; });
+    }, p => { $('#prod').value=''; addItem(p); });
+  function addItem(p, qtd){
+    ped.itens.push({produto_id:p.produto_id, codigo:p.codigo, nome:p.nome, qtd:qtd||'', tab:+p.preco, preco:+p.preco, ult:ped.ult[p.produto_id]||null});
+    desenhaItens(); const q = document.querySelectorAll('.q'); q[q.length-1]?.focus();
+  }
+  function desenhaHist(){
+    const hs = ped.tabela.filter(p=>ped.ult[p.produto_id]).sort((a,b)=>ped.ult[b.produto_id].data.localeCompare(ped.ult[a.produto_id].data)).slice(0,8);
+    $('#histBox').innerHTML = hs.length ? `<label>Últimas compras deste cliente</label><div class="tw hist" style="max-height:none;margin-bottom:12px"><table><thead><tr><th>Produto</th><th class="hide-sm">Data</th><th class="n">Qtd (kg)</th><th class="n">Preço pago</th><th class="n hide-sm">Tabela hoje</th><th></th></tr></thead><tbody>${
+      hs.map(p=>{ const u=ped.ult[p.produto_id]; return `<tr><td>${esc(p.nome)}<div class="muted">${esc(p.codigo)} · ${u.compras} compra${u.compras>1?'s':''}<span class="sm-only"> · ${dt(u.data)}</span></div></td><td class="hide-sm">${dt(u.data)}</td><td class="n">${N3.format(u.quantidade)}</td><td class="n">${BRL.format(u.preco_unit)}</td><td class="n hide-sm">${BRL.format(p.preco)}</td><td class="n"><button class="btn sec sm add" data-p="${p.produto_id}">+ Adicionar</button></td></tr>`; }).join('')}</tbody></table></div>`
+      : `<div class="muted" style="margin-bottom:10px">Este cliente ainda não tem compras registradas.</div>`;
+    $('#histBox').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>addItem(ped.tabela.find(p=>p.produto_id==b.dataset.p)));
+  }
   function desenhaItens(){
     const tb = $('#itens'); const lim = +st.perfil.desconto_max;
     if(!ped.itens.length){ tb.innerHTML = '<tr><td colspan="7" class="muted">Nenhum item.</td></tr>'; }
     else tb.innerHTML = ped.itens.map((it,i)=>{ const d = it.tab? 1-it.preco/it.tab : 0; const al = d > lim + 1e-6;
-      return `<tr class="item-row ${al?'alerta':''}"><td><b>${esc(it.nome)}</b><div class="muted">${esc(it.codigo)}</div></td>
+      return `<tr class="item-row ${al?'alerta':''}"><td><b>${esc(it.nome)}</b><div class="muted">${esc(it.codigo)}</div>${it.ult?`<div class="ult">${ultTxt(it.ult)}${dist?'':` <button class="link usar" data-u="${i}">usar este preço</button>`}</div>`:'<div class="ult">Primeira compra deste produto</div>'}</td>
       <td class="n" data-l="Quantidade (kg)"><input class="q" data-i="${i}" type="number" min="0" step="any" inputmode="decimal" value="${it.qtd}" style="width:96px;text-align:right"></td>
       <td class="n" data-l="Preço de tabela">${BRL.format(it.tab)}</td>
       <td class="n" data-l="Preço unitário"><input class="p" data-i="${i}" type="number" min="0" step="0.01" inputmode="decimal" value="${it.preco}" style="width:100px;text-align:right" ${dist?'disabled':''}></td>
@@ -267,6 +313,7 @@ async function viewNovo(){
     tb.querySelectorAll('.q').forEach(x=>x.oninput=e=>{ ped.itens[+x.dataset.i].qtd = e.target.value; linha(+x.dataset.i); atualiza(); });
     tb.querySelectorAll('.p').forEach(x=>x.oninput=e=>{ ped.itens[+x.dataset.i].preco = +e.target.value||0; linha(+x.dataset.i); atualiza(); });
     tb.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{ ped.itens.splice(+b.dataset.x,1); desenhaItens(); });
+    tb.querySelectorAll('[data-u]').forEach(b=>b.onclick=()=>{ const i=+b.dataset.u; ped.itens[i].preco = +ped.itens[i].ult.preco_unit; desenhaItens(); });
     atualiza();
   }
   function atualiza(){

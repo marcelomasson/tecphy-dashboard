@@ -1,0 +1,2 @@
+-- Histórico de compras (Probus) + função ultimas_compras (aplicado via migration historico_e_ultimas_compras)
+-- Carga: últimas 3 compras por cliente x produto, gerada a partir dos relatórios Probus até 03/12/2026.
