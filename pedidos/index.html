@@ -51,6 +51,8 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface-2)}
 .modal.open{display:flex} .modal .card{max-width:900px;width:100%}
 .toast{position:fixed;right:16px;bottom:16px;background:var(--nav);color:#fff;padding:12px 16px;border-radius:10px;box-shadow:var(--shadow);z-index:30;display:none;max-width:340px}
 .hide{display:none!important}
+.trava{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;max-width:1180px;margin:12px auto 0;padding:10px 14px;border-radius:10px;background:#fff4e5;border:1px solid #f3c98b;color:#7a4b00;font-size:13px}
+.trava.lib{background:#eaf6e3;border-color:#b9dfa3;color:#2f6b12}
 .cbw{position:relative} .cbx{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:15;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow);max-height:340px;overflow:auto;display:none}
 .cbi{padding:9px 12px;cursor:pointer;border-bottom:1px solid var(--border);font-size:13px} .cbi:last-child{border-bottom:0} .cbi.on{background:var(--blue-soft)}
 .cbi b{font-weight:600} .cbi .muted{font-size:11.5px;margin-top:2px} .cbi mark{background:none;color:var(--blue);font-weight:700}
@@ -218,7 +220,36 @@ async function boot(){
     st.perfil = p[0];
   }catch(e){ logout(); return; }
   if(!st.perfil || st.perfil.papel==='pendente' || !st.perfil.ativo){ renderPendente(); return; }
+  try{ st.liberado = await rpc('app_liberado'); }catch(e){ st.liberado = false; }
+  if(!st.liberado && st.perfil.papel!=='admin'){ renderTravado(); return; }
   renderShell();
+}
+function renderTravado(){
+  $('#app').innerHTML = `<div class="auth"><div class="logo"><img src="logo-tecphy-branco.svg" alt="Tecphy"></div><div class="card">
+    <h2>App em preparação</h2><p>O app de pedidos ainda não foi liberado para uso. A Tecphy avisa quando estiver pronto.</p>
+    <div class="row"><button class="btn sec" id="rel">Verificar de novo</button><button class="link" id="out">Sair</button></div></div></div>`;
+  $('#rel').onclick = boot; $('#out').onclick = logout;
+}
+function minhaSenha(){
+  $('#modalBody').innerHTML = `<h2>Minha senha</h2>
+    <div style="margin-bottom:10px"><label>Nova senha (mín. 6 caracteres)</label><input id="msNova" type="password" autocomplete="new-password"></div>
+    <div style="margin-bottom:12px"><label>Repita a nova senha</label><input id="msNova2" type="password" autocomplete="new-password"></div>
+    <label class="row" style="gap:8px;text-transform:none;letter-spacing:0;font-size:13px;color:var(--text)"><input id="msTodos" type="checkbox" checked style="width:auto;min-height:0"> Desconectar todos os outros aparelhos</label>
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn sec" id="msX">Cancelar</button><button class="btn" id="msOk">Salvar senha</button></div>`;
+  $('#modal').classList.add('open');
+  $('#msX').onclick = ()=>$('#modal').classList.remove('open');
+  $('#msOk').onclick = async ()=>{
+    const a = $('#msNova').value, b = $('#msNova2').value;
+    if(a.length < 6){ toast('A senha precisa ter pelo menos 6 caracteres.'); return; }
+    if(a !== b){ toast('As duas senhas não são iguais.'); return; }
+    $('#msOk').disabled = true;
+    try{
+      const tk = await token();
+      await authCall('user', {password:a}, 'PUT', tk);
+      if($('#msTodos').checked){ await authCall('logout?scope=others', null, 'POST', tk).catch(()=>{}); }
+      $('#modal').classList.remove('open'); toast($('#msTodos').checked ? 'Senha alterada. Os outros aparelhos foram desconectados.' : 'Senha alterada.');
+    }catch(e){ toast(e.message); $('#msOk').disabled = false; }
+  };
 }
 function renderPendente(){
   $('#app').innerHTML = `<div class="auth"><div class="logo"><img src="logo-tecphy-branco.svg" alt="Tecphy"></div><div class="card">
@@ -235,10 +266,17 @@ function tabsFor(){
 }
 function renderShell(){
   if(!st.tab) st.tab = interno() ? 'pedidos' : 'novo';
-  $('#app').innerHTML = `<div class="top"><img src="logo-tecphy-branco.svg" alt="Tecphy"><div class="who"><b>${esc(st.perfil.nome||st.perfil.email)}</b>${PAPEIS[st.perfil.papel]} · <button class="link" style="color:#9fb5f5" id="out">sair</button></div></div>
+  $('#app').innerHTML = `<div class="top"><img src="logo-tecphy-branco.svg" alt="Tecphy"><div class="who"><b>${esc(st.perfil.nome||st.perfil.email)}</b>${PAPEIS[st.perfil.papel]} · <button class="link" style="color:#9fb5f5" id="minhaS">minha senha</button> · <button class="link" style="color:#9fb5f5" id="out">sair</button></div></div>
     <nav class="tabs">${tabsFor().map(([k,l])=>`<button class="tab ${st.tab===k?'on':''}" data-t="${k}">${l}${k==='pedidos'&&interno()?' <span class="badge b-aguardando_aprovacao hide" id="cntAprov"></span>':''}</button>`).join('')}</nav>
+    ${st.perfil.papel==='admin' ? `<div class="trava ${st.liberado?'lib':''}"><span>${st.liberado ? '<b>App liberado</b> para a equipe.' : '<b>App travado:</b> só você tem acesso. Vendedores, representantes, distribuidores e staff veem "App em preparação".'}</span>
+      <button class="btn sm ${st.liberado?'sec':''}" id="trava">${st.liberado ? 'Travar de novo' : 'Liberar para a equipe'}</button></div>` : ''}
     <main id="main"></main>`;
-  $('#out').onclick = logout;
+  $('#out').onclick = logout; $('#minhaS').onclick = minhaSenha;
+  const tv = $('#trava'); if(tv) tv.onclick = async ()=>{
+    const novo = !st.liberado;
+    if(!confirm(novo ? 'Liberar o app para toda a equipe? Quem tiver acesso ativo poderá entrar e lançar pedidos.' : 'Travar o app? Só você continuará tendo acesso.')) return;
+    try{ st.liberado = await rpc('liberar_app', {p_liberado:novo}); toast(st.liberado ? 'App liberado para a equipe.' : 'App travado. Só você tem acesso.'); renderShell(); }catch(e){ toast(e.message); }
+  };
   document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{ st.tab=b.dataset.t; renderShell(); });
   ({novo:viewNovo, pedidos:viewPedidos, produtos:viewProdutos, clientes:viewClientes, usuarios:viewUsuarios})[st.tab]();
   if(interno() && !st.poll){ st.poll = setInterval(checarNovos, 20000); checarNovos(); }
