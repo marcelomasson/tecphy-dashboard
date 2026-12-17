@@ -183,6 +183,13 @@ td .sec{display:block;font-size:10.5px;color:var(--text-faint);font-weight:400;}
 .badge.acc2{background:var(--accent-2-soft);color:var(--accent-2);}
 
 .search-input{width:230px;}
+.cbx-list{position:fixed;z-index:60;background:var(--surface);border:1px solid var(--border);border-radius:9px;box-shadow:var(--shadow);max-height:360px;overflow:auto;display:none;min-width:300px}
+.cbx-list .it{padding:8px 12px;cursor:pointer;border-bottom:1px solid var(--border);font-size:12.5px;display:flex;justify-content:space-between;gap:12px}
+.cbx-list .it:last-child{border-bottom:0}
+.cbx-list .it.on{background:var(--accent-soft)}
+.cbx-list .it .s{color:var(--text-faint);font-size:11.5px;white-space:nowrap}
+.cbx-list .it.sel b{color:var(--accent)}
+.cbx-list .cnt{padding:6px 12px;font-size:11px;color:var(--text-faint);border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--surface)}
 .toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
 
 /* Drill-down drawer */
@@ -405,8 +412,7 @@ tr.sel td{background:var(--accent-soft)!important;}
             <div class="panel-head">
               <h3>Produtos por Cliente</h3>
               <div class="toolbar" style="margin-left:auto;">
-                <input class="search-input" id="cpClienteInput" list="cpClienteList" placeholder="Escolha um cliente...">
-                <datalist id="cpClienteList"></datalist>
+                <input class="search-input" id="cpClienteInput" placeholder="Clique e escolha ou digite o cliente..." autocomplete="off">
               </div>
             </div>
             <div class="panel-body">
@@ -418,8 +424,7 @@ tr.sel td{background:var(--accent-soft)!important;}
             <div class="panel-head">
               <h3>Clientes por Produto</h3>
               <div class="toolbar" style="margin-left:auto;">
-                <input class="search-input" id="cpProdutoInput" list="cpProdutoList" placeholder="Escolha um produto...">
-                <datalist id="cpProdutoList"></datalist>
+                <input class="search-input" id="cpProdutoInput" placeholder="Clique e escolha ou digite o produto..." autocomplete="off">
               </div>
             </div>
             <div class="panel-body">
@@ -1456,8 +1461,7 @@ function renderCliProd(){
   const byProd = aggBy(rows, r=>r.produtoCod);
   const prodArr = Array.from(byProd.entries()).map(([cod,a])=>({cod, nome:a.rows[0].produto, venda:a.venda})).sort((a,b)=>b.venda-a.venda);
 
-  document.getElementById('cpClienteList').innerHTML = clientArr.map(c=>`<option value="${esc(c.nome)}">`).join('');
-  document.getElementById('cpProdutoList').innerHTML = prodArr.map(p=>`<option value="${esc(p.nome)}">`).join('');
+  cpState.clientes = clientArr; cpState.produtos = prodArr;
 
   if(!cpState.clienteCod || !clientArr.some(c=>c.cod===cpState.clienteCod)) cpState.clienteCod = clientArr.length? clientArr[0].cod : null;
   if(!cpState.produtoCod || !prodArr.some(p=>p.cod===cpState.produtoCod)) cpState.produtoCod = prodArr.length? prodArr[0].cod : null;
@@ -1531,21 +1535,41 @@ function renderCpProdutoSide(rows, curProd){
   }));
 }
 
-function resolveByName(list, name){ return list.find(x=>x.nome===name) || null; }
-document.getElementById('cpClienteInput').addEventListener('change', e=>{
-  const rows = filteredSales();
-  const m = aggBy(rows, r=>r.clienteCod);
-  const arr = Array.from(m.entries()).map(([cod,a])=>({cod, nome:a.rows[0].cliente}));
-  const found = resolveByName(arr, e.target.value);
-  if(found){ cpState.clienteCod = found.cod; renderCliProd(); }
-});
-document.getElementById('cpProdutoInput').addEventListener('change', e=>{
-  const rows = filteredSales();
-  const m = aggBy(rows, r=>r.produtoCod);
-  const arr = Array.from(m.entries()).map(([cod,a])=>({cod, nome:a.rows[0].produto}));
-  const found = resolveByName(arr, e.target.value);
-  if(found){ cpState.produtoCod = found.cod; renderCliProd(); }
-});
+// lista que abre ao clicar e filtra enquanto digita (funciona em Safari, Chrome e celular)
+const normTxt = t => String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+function cpCombo(inputId, getList, getSel, pick, rotulo){
+  const inp = document.getElementById(inputId);
+  const box = document.createElement('div'); box.className='cbx-list'; document.body.appendChild(box);
+  let itens=[], sel=-1, aberto=false;
+  const posiciona = ()=>{ const r=inp.getBoundingClientRect(); box.style.left=Math.max(8, Math.min(r.left, innerWidth-Math.max(r.width,360)-8))+'px'; box.style.top=(r.bottom+4)+'px'; box.style.width=Math.max(r.width,360)+'px'; };
+  const pinta = ()=> box.querySelectorAll('.it').forEach((d,i)=>d.classList.toggle('on', i===sel));
+  const mostra = (q)=>{
+    const lista = getList(); const nq = normTxt(q);
+    itens = lista.filter(x=>!nq || normTxt(x.nome+' '+x.cod).includes(nq));
+    sel = itens.length?0:-1;
+    box.innerHTML = `<div class="cnt">${itens.length} de ${lista.length} ${rotulo} · ordenado por faturamento</div>` +
+      (itens.length ? itens.map((x,i)=>`<div class="it ${x.cod===getSel()?'sel':''}" data-i="${i}"><b>${esc(x.nome)}</b><span class="s">cód. ${esc(x.cod)} · ${money(x.venda)}</span></div>`).join('') : `<div class="it" style="cursor:default">Nada encontrado</div>`);
+    posiciona(); box.style.display='block'; aberto=true; pinta();
+  };
+  const fecha = ()=>{ box.style.display='none'; aberto=false; };
+  const escolhe = i=>{ const x=itens[i]; if(!x) return; fecha(); pick(x.cod); inp.blur(); };
+  inp.addEventListener('focus', ()=>{ inp.select(); mostra(''); });
+  inp.addEventListener('click', ()=>{ if(!aberto) mostra(''); });
+  inp.addEventListener('input', ()=> mostra(inp.value));
+  inp.addEventListener('keydown', e=>{
+    if(!aberto) return;
+    if(e.key==='ArrowDown'){ sel=Math.min(sel+1,itens.length-1); pinta(); box.querySelectorAll('.it')[sel]?.scrollIntoView({block:'nearest'}); e.preventDefault(); }
+    else if(e.key==='ArrowUp'){ sel=Math.max(sel-1,0); pinta(); box.querySelectorAll('.it')[sel]?.scrollIntoView({block:'nearest'}); e.preventDefault(); }
+    else if(e.key==='Enter'){ escolhe(sel); e.preventDefault(); }
+    else if(e.key==='Escape'){ fecha(); inp.blur(); }
+  });
+  box.addEventListener('mousedown', e=>{ const d=e.target.closest('[data-i]'); e.preventDefault(); if(d) escolhe(+d.dataset.i); });
+  inp.addEventListener('blur', ()=> setTimeout(()=>{ fecha(); renderCliProd(); }, 150));  // volta a mostrar o nome escolhido
+  window.addEventListener('scroll', ()=>{ if(aberto) posiciona(); }, true);
+  window.addEventListener('resize', ()=>{ if(aberto) posiciona(); });
+}
+cpCombo('cpClienteInput', ()=>cpState.clientes||[], ()=>cpState.clienteCod, cod=>{ cpState.clienteCod=cod; renderCliProd(); }, 'clientes');
+cpCombo('cpProdutoInput', ()=>cpState.produtos||[], ()=>cpState.produtoCod, cod=>{ cpState.produtoCod=cod; renderCliProd(); }, 'produtos');
 
 // ---------- Estoque ----------
 let estoqueSort = {col:5, dir:-1};
