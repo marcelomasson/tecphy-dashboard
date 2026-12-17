@@ -120,8 +120,8 @@ def parse_resultado_cliente(pdf):
             close()
             doc, cod, rest = m.group(3), m.group(4), m.group(5) or ''
             g = re.match(r'^([A-Z]{2,4}-\d{4})(P?\d{3,})$', doc)
-            if g and cod and cod.startswith('['):   # NF colada no código do produto no PDF
-                doc, cod, rest = g.group(1), g.group(2), cod + rest
+            if g and cod and (cod.startswith('[') or not re.match(r'^P?\d', cod)):   # NF colada no código do produto no PDF
+                doc, cod, rest = g.group(1), g.group(2), cod + ' ' + rest
                 print(f'  NF/código separados: {m.group(3)} -> {doc} + {cod}')
             cur = dict(data=m.group(1), doc=doc, cod=cod, txt=[rest]); continue
         if cur:
