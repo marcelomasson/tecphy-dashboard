@@ -634,9 +634,9 @@ function sortRows(rows, colIdx, dir, getters){
 
 // ---------- expandable group table (grupo agregado + histórico de compras por transação) ----------
 function txCells(t){
-  return `<td class="left">${fmtDate(parseBrDate(t.data))}</td><td class="left">${esc(t.documento)}</td><td class="num">${BRL2.format(t.qtd)} ${esc(t.unid)}</td><td class="num">${money2(t.vendaUnit)}/${esc(t.unid)}</td><td class="num">${money(t.venda)}</td><td class="num">${t.venda? marginBadge(t.resultado/t.venda):'—'}</td>`;
+  return `<td class="left">${fmtDate(parseBrDate(t.data))}</td><td class="left">${esc(t.documento)}</td><td class="num">${BRL2.format(t.qtd)} ${esc(t.unid)}</td><td class="num">${money2(t.vendaUnit)}/${esc(t.unid)}</td><td class="num">${money(t.venda)}</td><td class="num">${money2(t.custoUnit)}/${esc(t.unid)}<span class="sec">${money(t.custoTotal)}</span></td><td class="num">${t.venda? marginBadge(t.resultado/t.venda):'—'}</td>`;
 }
-const TX_HEADERS = '<th class="left">Data</th><th class="left">NF</th><th>Qtd</th><th>Preço Unit.</th><th>Valor</th><th>Margem %</th>';
+const TX_HEADERS = '<th class="left">Data</th><th class="left">NF</th><th>Qtd</th><th>Preço Unit.</th><th>Valor</th><th>Custo</th><th>Margem %</th>';
 function buildExpandableTable(tableEl, groups, colCount, headerHtml, rowHtmlFn, emptyMsg){
   if(groups.length===0){
     tableEl.innerHTML = `<tbody><tr><td class="empty">${emptyMsg}</td></tr></tbody>`;
@@ -1085,6 +1085,7 @@ function renderResumo(){
   const cmp = (k, v)=> comp? `${varTxt(v, metricOf(comp.rows,k), k==='margemPct'?'margemPct':'venda')} ${comp.label}` : '';
   const kpis = [
     {lbl:'Faturamento', val:money(fat), sub: cmp('venda',fat) || rows.length+' transações'},
+    {lbl:'Custo dos produtos', val:money(rows.reduce((a,r)=>a+r.custoTotal,0)), sub: pct(fat? rows.reduce((a,r)=>a+r.custoTotal,0)/fat:0)+' do faturamento'},
     {lbl:'Resultado (Margem)', val:money(res), sub: cmp('resultado',res)},
     {lbl:'Margem %', val:pct(margem), sub: cmp('margemPct',margem*100)},
     {lbl:'Clientes Ativos', val:clientesAtivos, sub: cmp('clientes',clientesAtivos)},
@@ -1126,7 +1127,7 @@ function renderResumo(){
 
 function byVendedorAgg(rows){
   const m = aggBy(rows, r=>r.vendedor);
-  return Array.from(m.entries()).map(([nome,a])=>({nome, venda:a.venda, resultado:a.resultado, count:a.count, docs:a.docs.size}));
+  return Array.from(m.entries()).map(([nome,a])=>({nome, venda:a.venda, custo:a.custo, resultado:a.resultado, count:a.count, docs:a.docs.size}));
 }
 
 // ---------- Clientes ----------
@@ -1139,24 +1140,25 @@ function renderClientes(){
     const lastDate = a.rows.reduce((mx,r)=>{ const d=parseBrDate(r.data); return (d && (!mx||d>mx))?d:mx; }, null);
     const vendSet = new Set(a.rows.map(r=>r.vendedor));
     return {cod, nome:a.rows[0].cliente, vendedor: vendSet.size>1? vendSet.size+' vendedores' : a.rows[0].vendedor,
-            venda:a.venda, resultado:a.resultado, margemPct: a.venda? a.resultado/a.venda:0, nfs:a.docs.size, ultima:lastDate, qtd:a.rows.filter(r=>r.unid==='KG').reduce((s,r)=>s+r.qtd,0)};
+            venda:a.venda, custo:a.custo, resultado:a.resultado, margemPct: a.venda? a.resultado/a.venda:0, nfs:a.docs.size, ultima:lastDate, qtd:a.rows.filter(r=>r.unid==='KG').reduce((s,r)=>s+r.qtd,0)};
   });
   renderRanking('cli', arr, openClienteDrawer, null, renderClientes);
   if(search) arr = arr.filter(c=>c.nome.toLowerCase().includes(search));
-  const getters = [c=>c.nome, c=>c.venda, c=>c.resultado, c=>c.margemPct, c=>c.nfs, c=>c.ultima?c.ultima.getTime():0];
+  const getters = [c=>c.nome, c=>c.venda, c=>c.custo, c=>c.resultado, c=>c.margemPct, c=>c.nfs, c=>c.ultima?c.ultima.getTime():0];
   sortRows(arr, clientesSort.col, clientesSort.dir, getters);
   const totalFat = arr.reduce((s,c)=>s+c.venda,0);
 
-  const headers = ['Cliente','Faturamento','Margem R$','Margem %','NFs','Última Compra'];
+  const headers = ['Cliente','Faturamento','Custo','Margem R$','Margem %','NFs','Última Compra'];
   renderSortableTable('clientesTable', headers, clientesSort, (col)=>{ toggleSort(clientesSort,col); renderClientes(); }, arr.map(c=>[
     `<td class="left name">${esc(c.nome)}<span class="sec">${esc(c.vendedor)}</span></td>`,
     `<td class="num">${money(c.venda)}</td>`,
+    `<td class="num">${money(c.custo)}<span class="sec">${pct(c.venda?c.custo/c.venda:0)} do fat.</span></td>`,
     `<td class="num">${money(c.resultado)}</td>`,
     `<td class="num"><span class="badge ${c.margemPct>=0.45?'pos':(c.margemPct>=0.25?'warn':'neg')}">${pct(c.margemPct)}</span></td>`,
     `<td class="num">${c.nfs}</td>`,
     `<td class="num">${fmtDate(c.ultima)}</td>`,
   ]), (i)=> openClienteDrawer(arr[i]));
-  if(arr.length===0) document.querySelector('#clientesTable').insertAdjacentHTML('beforeend','<tr><td colspan="6" class="empty">Nenhum cliente encontrado.</td></tr>');
+  if(arr.length===0) document.querySelector('#clientesTable').insertAdjacentHTML('beforeend','<tr><td colspan="7" class="empty">Nenhum cliente encontrado.</td></tr>');
 }
 document.getElementById('clientesSearch').addEventListener('input', renderClientes);
 
@@ -1165,14 +1167,15 @@ function openClienteDrawer(c){
   const byProd = aggBy(rows, r=>r.produtoCod);
   const prods = Array.from(byProd.entries()).map(([cod,a])=>{
     const lastDate = a.rows.reduce((mx,r)=>{ const d=parseBrDate(r.data); return (d && (!mx||d>mx))?d:mx; }, null);
-    return {cod, nome:a.rows[0].produto, unid:a.rows[0].unid, venda:a.venda, resultado:a.resultado, qtd:a.qtd,
+    return {cod, nome:a.rows[0].produto, unid:a.rows[0].unid, venda:a.venda, custo:a.custo, resultado:a.resultado, qtd:a.qtd,
             margemPct:a.venda?a.resultado/a.venda:0, precoMedio:a.qtd?a.venda/a.qtd:0, ultima:lastDate, txs:txSorted(a.rows)};
   }).sort((a,b)=>b.venda-a.venda);
   document.getElementById('drawerTitle').textContent = c.nome;
   document.getElementById('drawerMeta').textContent = `Cód. ${c.cod} · Vendedor: ${c.vendedor} · ${c.nfs} NFs · Última compra ${fmtDate(c.ultima)}`;
   document.getElementById('drawerBody').innerHTML = `
-    <div class="kpi-row" style="grid-template-columns:repeat(3,1fr);margin-bottom:16px;">
+    <div class="kpi-row" style="grid-template-columns:repeat(4,1fr);margin-bottom:16px;">
       <div class="kpi"><div class="lbl">Faturamento</div><div class="val">${money(c.venda)}</div></div>
+      <div class="kpi"><div class="lbl">Custo dos produtos</div><div class="val">${money(c.custo)}</div><div class="sub">${pct(c.venda?c.custo/c.venda:0)} do faturamento</div></div>
       <div class="kpi"><div class="lbl">Margem</div><div class="val">${money(c.resultado)}</div></div>
       <div class="kpi"><div class="lbl">Margem %</div><div class="val">${pct(c.margemPct)}</div></div>
     </div>
@@ -1181,9 +1184,9 @@ function openClienteDrawer(c){
     <div class="table-wrap"><table id="clienteDrawerProdTable"></table></div>
   `;
   buildExpandableTable(
-    document.getElementById('clienteDrawerProdTable'), prods, 6,
-    '<th class="left">Produto</th><th>Qtd</th><th>Preço Médio</th><th>Faturamento</th><th>Margem %</th><th>Última Compra</th>',
-    p=>`<td class="left name"><span class="chevron">▸</span> ${esc(p.nome)}<span class="sec">${esc(p.unid)}</span></td><td class="num">${BRL2.format(p.qtd)}</td><td class="num">${money2(p.precoMedio)}/${esc(p.unid)}</td><td class="num">${money(p.venda)}</td><td class="num">${marginBadge(p.margemPct)}</td><td class="num">${fmtDate(p.ultima)}</td>`,
+    document.getElementById('clienteDrawerProdTable'), prods, 7,
+    '<th class="left">Produto</th><th>Qtd</th><th>Preço Médio</th><th>Faturamento</th><th>Custo médio</th><th>Margem %</th><th>Última Compra</th>',
+    p=>`<td class="left name"><span class="chevron">▸</span> ${esc(p.nome)}<span class="sec">${esc(p.unid)}</span></td><td class="num">${BRL2.format(p.qtd)}</td><td class="num">${money2(p.precoMedio)}/${esc(p.unid)}</td><td class="num">${money(p.venda)}</td>${custoCell(p.custo,p.qtd,p.unid)}<td class="num">${marginBadge(p.margemPct)}</td><td class="num">${fmtDate(p.ultima)}</td>`,
     'Sem compras no período filtrado.'
   );
   openDrawer();
@@ -1197,7 +1200,7 @@ function renderProdutos(){
   const m = aggBy(rows, r=>r.produtoCod);
   let arr = Array.from(m.entries()).map(([cod,a])=>{
     const clientesSet = new Set(a.rows.map(r=>r.clienteCod));
-    return {cod, nome:a.rows[0].produto, tipo:a.rows[0].tipo, venda:a.venda, resultado:a.resultado, margemPct:a.venda?a.resultado/a.venda:0, qtd:a.qtd, clientes:clientesSet.size};
+    return {cod, nome:a.rows[0].produto, tipo:a.rows[0].tipo, unid:a.rows[0].unid, venda:a.venda, custo:a.custo, resultado:a.resultado, margemPct:a.venda?a.resultado/a.venda:0, qtd:a.qtd, clientes:clientesSet.size};
   });
   const fam = new Map();
   arr.forEach(x=>{ const k=familiaProduto(x.nome); if(!fam.has(k)) fam.set(k,{nome:x.nome.replace(/\s*\|.*$/,''),venda:0,resultado:0,qtd:0,ref:x,refV:-1e18});
@@ -1205,19 +1208,20 @@ function renderProdutos(){
   const famArr = Array.from(fam.values()).map(f=>({...f, margemPct: f.venda? f.resultado/f.venda:0}));
   renderRanking('prod', famArr, f=>openProdutoDrawer(f.ref), null, renderProdutos);
   if(search) arr = arr.filter(c=>c.nome.toLowerCase().includes(search));
-  const getters = [c=>c.nome, c=>c.venda, c=>c.resultado, c=>c.margemPct, c=>c.qtd, c=>c.clientes];
+  const getters = [c=>c.nome, c=>c.venda, c=>c.qtd?c.custo/c.qtd:0, c=>c.resultado, c=>c.margemPct, c=>c.qtd, c=>c.clientes];
   sortRows(arr, produtosSort.col, produtosSort.dir, getters);
 
-  const headers = ['Produto','Faturamento','Margem R$','Margem %','Qtd Vendida','Clientes'];
+  const headers = ['Produto','Faturamento','Custo médio','Margem R$','Margem %','Qtd Vendida','Clientes'];
   renderSortableTable('produtosTable', headers, produtosSort, (col)=>{ toggleSort(produtosSort,col); renderProdutos(); }, arr.map(c=>[
     `<td class="left name">${esc(c.nome)}<span class="sec">${esc(c.tipo)}</span></td>`,
     `<td class="num">${money(c.venda)}</td>`,
+    custoCell(c.custo, c.qtd, c.unid),
     `<td class="num">${money(c.resultado)}</td>`,
     `<td class="num"><span class="badge ${c.margemPct>=0.45?'pos':(c.margemPct>=0.25?'warn':'neg')}">${pct(c.margemPct)}</span></td>`,
     `<td class="num">${BRL2.format(c.qtd)}</td>`,
     `<td class="num">${c.clientes}</td>`,
   ]), (i)=> openProdutoDrawer(arr[i]));
-  if(arr.length===0) document.querySelector('#produtosTable').insertAdjacentHTML('beforeend','<tr><td colspan="6" class="empty">Nenhum produto encontrado.</td></tr>');
+  if(arr.length===0) document.querySelector('#produtosTable').insertAdjacentHTML('beforeend','<tr><td colspan="7" class="empty">Nenhum produto encontrado.</td></tr>');
 }
 document.getElementById('produtosSearch').addEventListener('input', renderProdutos);
 
@@ -1226,9 +1230,10 @@ function openProdutoDrawer(p){
   const byCli = aggBy(rows, r=>r.clienteCod);
   const clis = Array.from(byCli.entries()).map(([cod,a])=>{
     const lastDate = a.rows.reduce((mx,r)=>{ const d=parseBrDate(r.data); return (d && (!mx||d>mx))?d:mx; }, null);
-    return {cod, nome:a.rows[0].cliente, vendedor:a.rows[0].vendedor, unid:a.rows[0].unid, venda:a.venda, resultado:a.resultado, qtd:a.qtd,
+    return {cod, nome:a.rows[0].cliente, vendedor:a.rows[0].vendedor, unid:a.rows[0].unid, venda:a.venda, custo:a.custo, resultado:a.resultado, qtd:a.qtd,
             margemPct:a.venda?a.resultado/a.venda:0, precoMedio:a.qtd?a.venda/a.qtd:0, ultima:lastDate, txs:txSorted(a.rows)};
   }).sort((a,b)=>b.venda-a.venda);
+  const pCusto = rows.reduce((s,r)=>s+r.custoTotal,0), pQtd = rows.reduce((s,r)=>s+r.qtd,0);
   document.getElementById('drawerTitle').textContent = p.nome;
   document.getElementById('drawerMeta').textContent = `Cód. ${p.cod} · ${p.tipo} · ${p.clientes} clientes`;
   const eng = ENGPROD.find(e=>e.cod===p.cod || e.cod==='P'+p.cod || e.cod===p.cod.replace(/^P/,''));
@@ -1249,8 +1254,9 @@ function openProdutoDrawer(p){
       <div class="foot-note">Custo Médio Gerencial (Probus): <strong>${money2(eng.custoUnit)} / ${esc(eng.unid)}</strong>${Math.abs(deltaPct)>0.02? ` · Soma da receita cadastrada hoje: ${money2(somaMateriais)} (${delta>=0?'+':''}${pct(deltaPct)} vs. o Gerencial — indica preços de material desatualizados no cadastro ou perdas/rendimento não refletidos na receita)`:''}${semCusto.length? `<br>⚠ ${semCusto.length} material(is) desta receita sem custo unitário cadastrado no Probus — o custo real do produto está subestimado até isso ser corrigido.`:''}</div>`;
   }
   document.getElementById('drawerBody').innerHTML = `
-    <div class="kpi-row" style="grid-template-columns:repeat(3,1fr);margin-bottom:16px;">
+    <div class="kpi-row" style="grid-template-columns:repeat(4,1fr);margin-bottom:16px;">
       <div class="kpi"><div class="lbl">Faturamento</div><div class="val">${money(p.venda)}</div></div>
+      <div class="kpi"><div class="lbl">Custo médio</div><div class="val">${money2(pQtd?pCusto/pQtd:0)}/kg</div><div class="sub">Total ${money(pCusto)}</div></div>
       <div class="kpi"><div class="lbl">Margem</div><div class="val">${money(p.resultado)}</div></div>
       <div class="kpi"><div class="lbl">Margem %</div><div class="val">${pct(p.margemPct)}</div></div>
     </div>
@@ -1260,9 +1266,9 @@ function openProdutoDrawer(p){
     ${bomHtml}
   `;
   buildExpandableTable(
-    document.getElementById('produtoDrawerCliTable'), clis, 7,
-    '<th class="left">Cliente</th><th class="left">Vendedor</th><th>Qtd</th><th>Preço Médio</th><th>Faturamento</th><th>Margem %</th><th>Última Compra</th>',
-    c=>`<td class="left name"><span class="chevron">▸</span> ${esc(c.nome)}</td><td class="left">${esc(c.vendedor)}</td><td class="num">${BRL2.format(c.qtd)}</td><td class="num">${money2(c.precoMedio)}/${esc(c.unid)}</td><td class="num">${money(c.venda)}</td><td class="num">${marginBadge(c.margemPct)}</td><td class="num">${fmtDate(c.ultima)}</td>`,
+    document.getElementById('produtoDrawerCliTable'), clis, 8,
+    '<th class="left">Cliente</th><th class="left">Vendedor</th><th>Qtd</th><th>Preço Médio</th><th>Faturamento</th><th>Custo médio</th><th>Margem %</th><th>Última Compra</th>',
+    c=>`<td class="left name"><span class="chevron">▸</span> ${esc(c.nome)}</td><td class="left">${esc(c.vendedor)}</td><td class="num">${BRL2.format(c.qtd)}</td><td class="num">${money2(c.precoMedio)}/${esc(c.unid)}</td><td class="num">${money(c.venda)}</td>${custoCell(c.custo,c.qtd,c.unid)}<td class="num">${marginBadge(c.margemPct)}</td><td class="num">${fmtDate(c.ultima)}</td>`,
     'Nenhum cliente comprou este produto no filtro atual.'
   );
   openDrawer();
@@ -1278,12 +1284,13 @@ function renderVendedores(){
 
   renderRanking('vend', arr, v=>openVendedorDrawer(v.nome), ['venda','resultado','margemPct'], renderVendedores);
 
-  const getters = [v=>v.nome, v=>v.venda, v=>v.resultado, v=>v.margemPct, v=>v.count, v=>v.venda/total];
+  const getters = [v=>v.nome, v=>v.venda, v=>v.custo, v=>v.resultado, v=>v.margemPct, v=>v.count, v=>v.venda/total];
   sortRows(arr, vendedoresSort.col, vendedoresSort.dir, getters);
-  const headers = ['Vendedor','Faturamento','Margem R$','Margem %','Transações','% do Total'];
+  const headers = ['Vendedor','Faturamento','Custo','Margem R$','Margem %','Transações','% do Total'];
   renderSortableTable('vendedoresTable', headers, vendedoresSort, (col)=>{ toggleSort(vendedoresSort,col); renderVendedores(); }, arr.map(v=>[
     `<td class="left name">${esc(v.nome)}</td>`,
     `<td class="num">${money(v.venda)}</td>`,
+    `<td class="num">${money(v.custo)}<span class="sec">${pct(v.venda?v.custo/v.venda:0)} do fat.</span></td>`,
     `<td class="num">${money(v.resultado)}</td>`,
     `<td class="num">${pct(v.margemPct)}</td>`,
     `<td class="num">${v.count}</td>`,
@@ -1310,7 +1317,7 @@ function lastDateOf(rs){ return rs.reduce((mx,r)=>{ const d=parseBrDate(r.data);
 
 function openVendedorDrawer(nome){
   const rows = filteredSales().filter(r=>r.vendedor===nome);
-  const fat = rows.reduce((s,r)=>s+r.venda,0), res = rows.reduce((s,r)=>s+r.resultado,0);
+  const fat = rows.reduce((s,r)=>s+r.venda,0), res = rows.reduce((s,r)=>s+r.resultado,0), cst = rows.reduce((s,r)=>s+r.custoTotal,0);
   const nCli = new Set(rows.filter(r=>r.venda>0).map(r=>r.clienteCod)).size;
   const nProd = new Set(rows.filter(r=>r.venda>0).map(r=>familiaProduto(r.produto))).size;
   const nfs = new Set(rows.filter(r=>r.venda>0).map(r=>r.documento)).size;
@@ -1327,8 +1334,9 @@ function openVendedorDrawer(nome){
   document.getElementById('drawerTitle').textContent = nome;
   document.getElementById('drawerMeta').textContent = `Vendedor · ${nCli} clientes · ${nProd} produtos · ${nfs} NFs no período filtrado`;
   document.getElementById('drawerBody').innerHTML = `
-    <div class="kpi-row" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px;">
+    <div class="kpi-row" style="grid-template-columns:repeat(5,1fr);margin-bottom:14px;">
       <div class="kpi"><div class="lbl">Faturamento</div><div class="val">${money(fat)}</div></div>
+      <div class="kpi"><div class="lbl">Custo dos produtos</div><div class="val">${money(cst)}</div><div class="sub">${pct(fat?cst/fat:0)} do faturamento</div></div>
       <div class="kpi"><div class="lbl">Margem</div><div class="val">${money(res)}</div></div>
       <div class="kpi"><div class="lbl">Margem %</div><div class="val">${pct(fat?res/fat:0)}</div></div>
       <div class="kpi"><div class="lbl">Ticket / NF</div><div class="val">${money(nfs?fat/nfs:0)}</div></div>
@@ -1346,17 +1354,17 @@ function openVendedorDrawer(nome){
   const build = ()=>{
     const q = (document.getElementById('vdSearch').value||'').toLowerCase();
     const tbl = document.getElementById('vdTable');
-    const CH = '<th class="left">%NAME%</th><th>Qtd</th><th>Preço médio</th><th>Faturamento</th><th>Margem %</th><th>Última compra</th>';
-    const child = (nm, rs)=>{ const v=rs.reduce((s,r)=>s+r.venda,0), rr=rs.reduce((s,r)=>s+r.resultado,0), qt=rs.reduce((s,r)=>s+r.qtd,0);
-      return `<tr><td class="left">${esc(nm)}</td><td class="num">${BRL2.format(qt)} ${esc(rs[0].unid)}</td><td class="num">${money2(qt?v/qt:0)}</td><td class="num">${money(v)}</td><td class="num">${v?marginBadge(rr/v):'—'}</td><td class="num">${fmtDate(lastDateOf(rs))}</td></tr>`; };
+    const CH = '<th class="left">%NAME%</th><th>Qtd</th><th>Preço médio</th><th>Faturamento</th><th>Custo médio</th><th>Margem %</th><th>Última compra</th>';
+    const child = (nm, rs)=>{ const v=rs.reduce((s,r)=>s+r.venda,0), rr=rs.reduce((s,r)=>s+r.resultado,0), qt=rs.reduce((s,r)=>s+r.qtd,0), cc=rs.reduce((s,r)=>s+r.custoTotal,0);
+      return `<tr><td class="left">${esc(nm)}</td><td class="num">${BRL2.format(qt)} ${esc(rs[0].unid)}</td><td class="num">${money2(qt?v/qt:0)}</td><td class="num">${money(v)}</td>${custoCell(cc,qt,rs[0].unid)}<td class="num">${v?marginBadge(rr/v):'—'}</td><td class="num">${fmtDate(lastDateOf(rs))}</td></tr>`; };
     if(vendDrawerState.visao==='cliente'){
       document.getElementById('vdHint').textContent = 'Clique num cliente para ver os produtos que ele compra deste vendedor. O selo mostra a situação de recompra (mesma regra da Ação Imediata).';
       const byC = aggBy(rows, r=>r.clienteCod);
       let groups = Array.from(byC.entries()).map(([cod,a])=>({cod, nome:a.rows[0].cliente, a})).sort((x,y)=>y.a.venda-x.a.venda);
       if(q) groups = groups.filter(g=> g.nome.toLowerCase().includes(q) || g.a.rows.some(r=>r.produto.toLowerCase().includes(q)));
-      nestedTable(tbl, '<th class="left">Cliente</th><th>Situação</th><th>Produtos</th><th>Faturamento</th><th>% do vendedor</th><th>Margem %</th><th>Última compra</th>', 7,
+      nestedTable(tbl, '<th class="left">Cliente</th><th>Situação</th><th>Produtos</th><th>Faturamento</th><th>% do vendedor</th><th>Custo</th><th>Margem %</th><th>Última compra</th>', 8,
         groups.map(g=>{ const byP = aggBy(g.a.rows, r=>familiaProduto(r.produto));
-          return { cells:`<td class="left name"><span class="chevron">▸</span> ${esc(g.nome)}</td><td class="num">${stBadge(g.cod)}</td><td class="num">${byP.size}</td><td class="num">${money(g.a.venda)}</td><td class="num">${pct(fat?g.a.venda/fat:0)}</td><td class="num">${marginBadge(g.a.venda?g.a.resultado/g.a.venda:0)}</td><td class="num">${fmtDate(lastDateOf(g.a.rows))}</td>`,
+          return { cells:`<td class="left name"><span class="chevron">▸</span> ${esc(g.nome)}</td><td class="num">${stBadge(g.cod)}</td><td class="num">${byP.size}</td><td class="num">${money(g.a.venda)}</td><td class="num">${pct(fat?g.a.venda/fat:0)}</td><td class="num">${money(g.a.custo)}</td><td class="num">${marginBadge(g.a.venda?g.a.resultado/g.a.venda:0)}</td><td class="num">${fmtDate(lastDateOf(g.a.rows))}</td>`,
             childHeader: CH.replace('%NAME%','Produto'),
             children: Array.from(byP.values()).sort((x,y)=>y.venda-x.venda).map(p=>child(p.rows[0].produto.replace(/\s*\|.*$/,''), p.rows)) }; }),
         'Nenhuma venda deste vendedor no filtro atual.');
@@ -1365,9 +1373,9 @@ function openVendedorDrawer(nome){
       const byP = aggBy(rows, r=>familiaProduto(r.produto));
       let groups = Array.from(byP.values()).map(a=>({nome:a.rows[0].produto.replace(/\s*\|.*$/,''), tipo:a.rows[0].tipo, a})).sort((x,y)=>y.a.venda-x.a.venda);
       if(q) groups = groups.filter(g=> g.nome.toLowerCase().includes(q) || g.a.rows.some(r=>r.cliente.toLowerCase().includes(q)));
-      nestedTable(tbl, '<th class="left">Produto</th><th>Clientes</th><th>Qtd</th><th>Faturamento</th><th>% do vendedor</th><th>Margem %</th><th>Última venda</th>', 7,
+      nestedTable(tbl, '<th class="left">Produto</th><th>Clientes</th><th>Qtd</th><th>Faturamento</th><th>% do vendedor</th><th>Custo médio</th><th>Margem %</th><th>Última venda</th>', 8,
         groups.map(g=>{ const byC = aggBy(g.a.rows, r=>r.clienteCod);
-          return { cells:`<td class="left name"><span class="chevron">▸</span> ${esc(g.nome)}<span class="sec">${esc(g.tipo)}</span></td><td class="num">${byC.size}</td><td class="num">${BRL2.format(g.a.qtd)} ${esc(g.a.rows[0].unid)}</td><td class="num">${money(g.a.venda)}</td><td class="num">${pct(fat?g.a.venda/fat:0)}</td><td class="num">${marginBadge(g.a.venda?g.a.resultado/g.a.venda:0)}</td><td class="num">${fmtDate(lastDateOf(g.a.rows))}</td>`,
+          return { cells:`<td class="left name"><span class="chevron">▸</span> ${esc(g.nome)}<span class="sec">${esc(g.tipo)}</span></td><td class="num">${byC.size}</td><td class="num">${BRL2.format(g.a.qtd)} ${esc(g.a.rows[0].unid)}</td><td class="num">${money(g.a.venda)}</td><td class="num">${pct(fat?g.a.venda/fat:0)}</td>${custoCell(g.a.custo,g.a.qtd,g.a.rows[0].unid)}<td class="num">${marginBadge(g.a.venda?g.a.resultado/g.a.venda:0)}</td><td class="num">${fmtDate(lastDateOf(g.a.rows))}</td>`,
             childHeader: CH.replace('%NAME%','Cliente'),
             children: Array.from(byC.values()).sort((x,y)=>y.venda-x.venda).map(c=>child(c.rows[0].cliente, c.rows)) }; }),
         'Nenhuma venda deste vendedor no filtro atual.');
@@ -1451,6 +1459,7 @@ function renderCruzamento(){
 
 // ---------- Cliente × Produto (visão dedicada, cruzada) ----------
 const cpState = { clienteCod:null, produtoCod:null };
+function custoCell(custo, qtd, unid){ return `<td class="num">${qtd? money2(custo/qtd)+'/'+esc(unid||'KG') : '—'}<span class="sec">${money(custo)}</span></td>`; }
 function marginBadge(p){ return `<span class="badge ${p>=0.45?'pos':(p>=0.25?'warn':'neg')}">${pct(p)}</span>`; }
 
 function renderCliProd(){
@@ -1487,7 +1496,7 @@ function renderCpClienteSide(rows, curClient){
   const m = aggBy(clientRows, r=>r.produtoCod);
   const arr = Array.from(m.entries()).map(([cod,a])=>{
     const lastDate = a.rows.reduce((mx,r)=>{ const d=parseBrDate(r.data); return (d && (!mx||d>mx))?d:mx; }, null);
-    return {cod, nome:a.rows[0].produto, tipo:a.rows[0].tipo, unid:a.rows[0].unid, venda:a.venda, resultado:a.resultado, qtd:a.qtd,
+    return {cod, nome:a.rows[0].produto, tipo:a.rows[0].tipo, unid:a.rows[0].unid, venda:a.venda, custo:a.custo, resultado:a.resultado, qtd:a.qtd,
             margemPct:a.venda?a.resultado/a.venda:0, precoMedio:a.qtd?a.venda/a.qtd:0, ultima:lastDate};
   }).sort((a,b)=>b.venda-a.venda);
   const fat = clientRows.reduce((s,r)=>s+r.venda,0);
@@ -1495,10 +1504,10 @@ function renderCpClienteSide(rows, curClient){
   box.innerHTML = `
     <div class="kpi"><div class="lbl">Cliente</div><div class="val" style="font-size:14.5px;line-height:1.25;">${esc(curClient.nome)}</div></div>
     <div class="kpi"><div class="lbl">Faturamento</div><div class="val">${money(fat)}</div></div>
-    <div class="kpi"><div class="lbl">Margem %</div><div class="val">${pct(fat?res/fat:0)}</div><div class="sub">${arr.length} produtos distintos</div></div>
+    <div class="kpi"><div class="lbl">Margem %</div><div class="val">${pct(fat?res/fat:0)}</div><div class="sub">Custo ${money(clientRows.reduce((s,r)=>s+r.custoTotal,0))} · ${arr.length} produtos</div></div>
   `;
-  tbl.innerHTML = `<thead><tr><th class="left">Produto</th><th>Qtd</th><th>Preço Médio</th><th>Faturamento</th><th>Margem %</th><th>Última Compra</th></tr></thead>
-    <tbody>${arr.length? arr.map((p,i)=>`<tr data-cod="${esc(p.cod)}"><td class="left name">${esc(p.nome)}<span class="sec">${esc(p.tipo)}</span></td><td class="num">${BRL2.format(p.qtd)}</td><td class="num">${money2(p.precoMedio)}/${esc(p.unid)}</td><td class="num">${money(p.venda)}</td><td class="num">${marginBadge(p.margemPct)}</td><td class="num">${fmtDate(p.ultima)}</td></tr>`).join('') : '<tr><td colspan="6" class="empty">Sem compras no período filtrado.</td></tr>'}</tbody>`;
+  tbl.innerHTML = `<thead><tr><th class="left">Produto</th><th>Qtd</th><th>Preço Médio</th><th>Faturamento</th><th>Custo médio</th><th>Margem %</th><th>Última Compra</th></tr></thead>
+    <tbody>${arr.length? arr.map((p,i)=>`<tr data-cod="${esc(p.cod)}"><td class="left name">${esc(p.nome)}<span class="sec">${esc(p.tipo)}</span></td><td class="num">${BRL2.format(p.qtd)}</td><td class="num">${money2(p.precoMedio)}/${esc(p.unid)}</td><td class="num">${money(p.venda)}</td>${custoCell(p.custo,p.qtd,p.unid)}<td class="num">${marginBadge(p.margemPct)}</td><td class="num">${fmtDate(p.ultima)}</td></tr>`).join('') : '<tr><td colspan="7" class="empty">Sem compras no período filtrado.</td></tr>'}</tbody>`;
   tbl.querySelectorAll('tbody tr[data-cod]').forEach(tr=> tr.addEventListener('click', ()=>{
     cpState.produtoCod = tr.dataset.cod;
     renderCliProd();
@@ -1517,7 +1526,7 @@ function renderCpProdutoSide(rows, curProd){
   const m = aggBy(prodRows, r=>r.clienteCod);
   const arr = Array.from(m.entries()).map(([cod,a])=>{
     const lastDate = a.rows.reduce((mx,r)=>{ const d=parseBrDate(r.data); return (d && (!mx||d>mx))?d:mx; }, null);
-    return {cod, nome:a.rows[0].cliente, vendedor:a.rows[0].vendedor, unid:a.rows[0].unid, venda:a.venda, resultado:a.resultado, qtd:a.qtd,
+    return {cod, nome:a.rows[0].cliente, vendedor:a.rows[0].vendedor, unid:a.rows[0].unid, venda:a.venda, custo:a.custo, resultado:a.resultado, qtd:a.qtd,
             margemPct:a.venda?a.resultado/a.venda:0, precoMedio:a.qtd?a.venda/a.qtd:0, ultima:lastDate};
   }).sort((a,b)=>b.venda-a.venda);
   const fat = prodRows.reduce((s,r)=>s+r.venda,0);
@@ -1525,10 +1534,10 @@ function renderCpProdutoSide(rows, curProd){
   box.innerHTML = `
     <div class="kpi"><div class="lbl">Produto</div><div class="val" style="font-size:14.5px;line-height:1.25;">${esc(curProd.nome)}</div></div>
     <div class="kpi"><div class="lbl">Faturamento</div><div class="val">${money(fat)}</div></div>
-    <div class="kpi"><div class="lbl">Margem %</div><div class="val">${pct(fat?res/fat:0)}</div><div class="sub">${arr.length} clientes distintos</div></div>
+    <div class="kpi"><div class="lbl">Margem %</div><div class="val">${pct(fat?res/fat:0)}</div><div class="sub">Custo médio ${money2(prodRows.reduce((s,r)=>s+r.qtd,0)? prodRows.reduce((s,r)=>s+r.custoTotal,0)/prodRows.reduce((s,r)=>s+r.qtd,0):0)}/${esc(curProd.unid||'KG')} · ${arr.length} clientes</div></div>
   `;
-  tbl.innerHTML = `<thead><tr><th class="left">Cliente</th><th class="left">Vendedor</th><th>Qtd</th><th>Preço Médio</th><th>Faturamento</th><th>Margem %</th><th>Última Compra</th></tr></thead>
-    <tbody>${arr.length? arr.map(c=>`<tr data-cod="${esc(c.cod)}"><td class="left name">${esc(c.nome)}</td><td class="left">${esc(c.vendedor)}</td><td class="num">${BRL2.format(c.qtd)}</td><td class="num">${money2(c.precoMedio)}/${esc(c.unid)}</td><td class="num">${money(c.venda)}</td><td class="num">${marginBadge(c.margemPct)}</td><td class="num">${fmtDate(c.ultima)}</td></tr>`).join('') : '<tr><td colspan="7" class="empty">Nenhum cliente comprou este produto no filtro atual.</td></tr>'}</tbody>`;
+  tbl.innerHTML = `<thead><tr><th class="left">Cliente</th><th class="left">Vendedor</th><th>Qtd</th><th>Preço Médio</th><th>Faturamento</th><th>Custo médio</th><th>Margem %</th><th>Última Compra</th></tr></thead>
+    <tbody>${arr.length? arr.map(c=>`<tr data-cod="${esc(c.cod)}"><td class="left name">${esc(c.nome)}</td><td class="left">${esc(c.vendedor)}</td><td class="num">${BRL2.format(c.qtd)}</td><td class="num">${money2(c.precoMedio)}/${esc(c.unid)}</td><td class="num">${money(c.venda)}</td>${custoCell(c.custo,c.qtd,c.unid)}<td class="num">${marginBadge(c.margemPct)}</td><td class="num">${fmtDate(c.ultima)}</td></tr>`).join('') : '<tr><td colspan="8" class="empty">Nenhum cliente comprou este produto no filtro atual.</td></tr>'}</tbody>`;
   tbl.querySelectorAll('tbody tr[data-cod]').forEach(tr=> tr.addEventListener('click', ()=>{
     cpState.clienteCod = tr.dataset.cod;
     renderCliProd();
@@ -1846,8 +1855,9 @@ function renderAcao(){
         <td class="num ${parou&&p.diasP>90?'prod-stop':''}">${fmtDate(new Date(p.ult))}<span class="sec">há ${diasTxt(p.diasP)} · ${esc(ult.documento)}</span></td>
         <td class="num">${BRL2.format(ult.qtd)} ${esc(ult.unid)}<span class="sec">${money(ult.venda)}</span></td>
         <td class="num">${money2(ult.vendaUnit)}${precoTxt}</td>
+        <td class="num">${money2(ult.custoUnit)}/${esc(ult.unid)}<span class="sec">${money(ult.custoTotal)}</span></td>
         <td class="num">${marginBadge(mUlt)}<span class="sec">${money(ult.resultado)}</span></td></tr>
-      <tr class="tx-subrow pivot-hidden" data-parent="${pi}"><td colspan="7"><table class="tx-table"><thead><tr>
+      <tr class="tx-subrow pivot-hidden" data-parent="${pi}"><td colspan="8"><table class="tx-table"><thead><tr>
         <th class="left">Data</th><th class="left">NF</th><th class="left">Vendedor</th><th>Qtd</th><th>Preço unit.</th><th>Valor</th><th>Custo unit.</th><th>ICMS+PIS/COF</th><th>Comissão+Frete</th><th>Resultado</th><th>Margem %</th>
         </tr></thead><tbody>${hist}</tbody></table></td></tr>`;
     }).join('');
@@ -1864,12 +1874,12 @@ function renderAcao(){
         <div class="tl-lbl"><span>${mesLbl(c.meses[0])}</span><span>Faturamento mensal — últimos 24 meses</span><span>${mesLbl(c.meses[23])}</span></div>
         <div class="kpi-row" style="grid-template-columns:repeat(4,1fr);margin:4px 0 12px;">
           <div class="kpi"><div class="lbl">Faturamento total</div><div class="val">${money(cliFat)}</div></div>
-          <div class="kpi"><div class="lbl">Margem total</div><div class="val">${money(cliRes)}</div></div>
+          <div class="kpi"><div class="lbl">Margem total</div><div class="val">${money(cliRes)}</div><div class="sub">Custo dos produtos ${money(c.produtos.reduce((a,p)=>a+p.rows.reduce((s,r)=>s+r.custoTotal,0),0))}</div></div>
           <div class="kpi"><div class="lbl">Margem %</div><div class="val">${pct(cliFat?cliRes/cliFat:0)}</div></div>
           <div class="kpi"><div class="lbl">Ticket médio / pedido</div><div class="val">${money(c.compras? c.fatTotal/c.compras:0)}</div></div>
         </div>
         <p class="foot-note" style="margin:0 0 6px;">Clique num produto para ver todas as compras dele: data, NF, vendedor, preço, custo, impostos, comissão/frete e margem de cada pedido.</p>
-        <div class="table-wrap"><table><thead><tr><th class="left">O que comprava</th><th>Faturamento</th><th>Margem total</th><th>Última compra</th><th>Qtd últ. compra</th><th>Preço últ. compra</th><th>Margem últ. compra</th></tr></thead><tbody>${prodRows}</tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th class="left">O que comprava</th><th>Faturamento</th><th>Margem total</th><th>Última compra</th><th>Qtd últ. compra</th><th>Preço últ. compra</th><th>Custo últ. compra</th><th>Margem últ. compra</th></tr></thead><tbody>${prodRows}</tbody></table></div>
       </div></div>`;
   }).join('') : '<div class="empty">Nenhum cliente nesta categoria.</div>';
   document.querySelectorAll('#acaoList .ap-row').forEach(r=>r.addEventListener('click',()=>{
